@@ -34,6 +34,16 @@ pnpm dev
 
 Abra http://localhost:5173. Para gerar a versão de produção, use `pnpm build`.
 
+## Publicar no GitHub Pages
+
+O workflow `.github/workflows/pages.yml` publica o jogo a cada push na `main`. Antes do primeiro deploy, escolha **GitHub Actions** em **Settings → Pages → Source**.
+
+Para gerar a versão estática localmente, na pasta `out/`:
+
+```bash
+NEXT_PUBLIC_BASE_PATH=/tetris-online pnpm build:pages
+```
+
 ## Estrutura
 
 - `app/tetris-game.tsx`: lógica do jogo e interface.

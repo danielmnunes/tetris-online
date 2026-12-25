@@ -1,12 +1,15 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
+// Next does not prefix metadata icon URLs with basePath.
+const favicon = `${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/favicon.svg`;
+
 export const metadata: Metadata = {
   title: "Tetris",
   description: "Jogue Tetris no celular ou no computador.",
   icons: {
-    icon: "/favicon.svg",
-    shortcut: "/favicon.svg",
+    icon: favicon,
+    shortcut: favicon,
   },
 };
 
