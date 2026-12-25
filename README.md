@@ -1,6 +1,6 @@
 # Tetris
 
-Tetris para celular e computador, feito com React, TypeScript e Canvas, com interface em português.
+Tetris para celular e computador, feito com React, TypeScript, Vite e Canvas, com interface em português.
 
 ## Recursos
 
@@ -32,26 +32,18 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-Abra http://localhost:5173. Para gerar a versão de produção, use `pnpm build`.
+Abra http://localhost:5173. `pnpm build` gera o site estático em `dist/`, e `pnpm preview` serve essa versão.
 
-## Publicar no GitHub Pages
+## Publicação
 
-O workflow `.github/workflows/pages.yml` publica o jogo a cada push na `main`. Antes do primeiro deploy, escolha **GitHub Actions** em **Settings → Pages → Source**.
-
-Para gerar a versão estática localmente, na pasta `out/`:
-
-```bash
-NEXT_PUBLIC_BASE_PATH=/tetris-online pnpm build:pages
-```
+O workflow `.github/workflows/pages.yml` publica o jogo no GitHub Pages a cada push na `main`.
 
 ## Estrutura
 
-- `app/tetris-game.tsx`: lógica do jogo e interface.
-- `app/audio-engine.ts`: efeitos sonoros.
-- `app/globals.css`: estilos.
-
-O projeto partiu do template [vinext](https://github.com/cloudflare/vinext) do ChatGPT Sites, e parte dos arquivos do template continua no repositório.
+- `src/tetris-game.tsx`: lógica do jogo e interface.
+- `src/audio-engine.ts`: efeitos sonoros.
+- `src/styles.css`: estilos.
 
 ## Licença
 
-[MIT](LICENSE). Os arquivos de terceiros em `build/` e `vendor/` mantêm as próprias licenças.
+[MIT](LICENSE).

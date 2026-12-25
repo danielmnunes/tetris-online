@@ -1,8 +1,5 @@
-"use client";
-
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type PointerEvent } from "react";
 import { ArrowDown, ArrowLeft, ArrowRight, ChevronDown, Pause, Play, RotateCw, Volume2, VolumeX, Zap } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import { gameAudio, type AudioStatus } from "./audio-engine";
 
 const COLS = 10;
@@ -63,6 +60,8 @@ class TetrisEngine {
   private animationFrame = 0;
   private particles: Particle[] = [];
   private flashes: Flash[] = [];
+  private background: HTMLCanvasElement;
+  private sprites = new Map<string, HTMLCanvasElement>();
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -78,6 +77,7 @@ class TetrisEngine {
     if (!context || !nextContext) throw new Error("Canvas indisponível");
     this.context = context;
     this.nextContext = nextContext;
+    this.background = this.renderBackground();
     this.best = Number(localStorage.getItem("tetris-best") || 0);
     this.nextPiece = this.createPiece("T");
     this.piece = this.positionPiece(this.createPiece("L"));
@@ -87,7 +87,11 @@ class TetrisEngine {
     this.syncStats();
     this.drawNext();
     this.draw();
-    this.animationFrame = requestAnimationFrame(this.loop);
+  }
+
+  // Frames are only requested while a game is in progress.
+  private requestFrame() {
+    if (!this.animationFrame) this.animationFrame = requestAnimationFrame(this.loop);
   }
 
   destroy() { cancelAnimationFrame(this.animationFrame); }
@@ -96,19 +100,19 @@ class TetrisEngine {
     this.board = emptyBoard(); this.bag = []; this.score = 0; this.lines = 0; this.level = 1; this.combo = 0;
     this.particles = []; this.flashes = []; this.nextPiece = this.createPiece(); this.spawn();
     this.running = true; this.paused = false; this.gameOver = false; this.dropCounter = 0; this.lastTime = performance.now();
-    this.onOverlay(null); this.syncStats(); gameAudio.play("start");
+    this.onOverlay(null); this.syncStats(); this.requestFrame(); gameAudio.play("start");
   }
 
   pause() {
     if (!this.running || this.gameOver) return;
     this.paused = !this.paused;
     this.onOverlay(this.paused ? { kind: "paused" } : null);
-    if (!this.paused) this.lastTime = performance.now();
+    if (!this.paused) { this.lastTime = performance.now(); this.requestFrame(); }
   }
 
   resume() {
     if (!this.paused) return;
-    this.paused = false; this.lastTime = performance.now(); this.onOverlay(null);
+    this.paused = false; this.lastTime = performance.now(); this.onOverlay(null); this.requestFrame();
   }
 
   isPaused() { return this.paused; }
@@ -214,13 +218,15 @@ class TetrisEngine {
   }
 
   private loop = (time: number) => {
+    this.animationFrame = 0;
     const delta = Math.min(time - this.lastTime, 50); this.lastTime = time;
     if (this.canPlay()) {
       this.dropCounter += delta;
       if (this.dropCounter > Math.max(95, 850 - (this.level - 1) * 68)) this.softDrop(false);
       this.updateParticles();
     }
-    this.draw(); this.animationFrame = requestAnimationFrame(this.loop);
+    this.draw();
+    if (this.canPlay()) this.requestFrame();
   };
 
   private spawnLineParticles(y: number) {
@@ -247,20 +253,51 @@ class TetrisEngine {
     this.flashes = this.flashes.filter((flash) => flash.life > 0);
   }
 
-  private drawBlock(context: CanvasRenderingContext2D, x: number, y: number, type: PieceType, size = BLOCK, alpha = 1, ghost = false) {
+  // Shadows and gradients are expensive, so each kind of block is rendered once and then copied.
+  private drawBlock(context: CanvasRenderingContext2D, x: number, y: number, type: PieceType, size = BLOCK, ghost = false) {
+    const key = `${type}:${size}:${ghost}`;
+    let sprite = this.sprites.get(key);
+    if (!sprite) { sprite = this.renderBlock(type, size, ghost); this.sprites.set(key, sprite); }
+    context.drawImage(sprite, (x - 1) * size, (y - 1) * size);
+  }
+
+  // The sprite has one block of margin on every side to fit the glow.
+  private renderBlock(type: PieceType, size: number, ghost: boolean) {
     const [base, light] = COLORS[type];
-    const pixelX = x * size, pixelY = y * size, gap = Math.max(2, size * 0.075), radius = Math.max(3, size * 0.15);
-    context.save(); context.globalAlpha = alpha; context.beginPath();
-    context.roundRect(pixelX + gap, pixelY + gap, size - gap * 2, size - gap * 2, radius);
+    const gap = Math.max(2, size * 0.075), radius = Math.max(3, size * 0.15);
+    const [sprite, context] = this.createLayer(size * 3, size * 3);
+    context.beginPath();
+    context.roundRect(size + gap, size + gap, size - gap * 2, size - gap * 2, radius);
     if (ghost) {
+      context.globalAlpha = 0.28;
       context.strokeStyle = base; context.lineWidth = Math.max(1.5, size * 0.055); context.shadowColor = base; context.shadowBlur = 8; context.stroke();
     } else {
-      const gradient = context.createLinearGradient(pixelX, pixelY, pixelX + size, pixelY + size);
+      const gradient = context.createLinearGradient(size, size, size * 2, size * 2);
       gradient.addColorStop(0, light); gradient.addColorStop(0.45, base); gradient.addColorStop(1, this.shade(base, -35));
       context.fillStyle = gradient; context.shadowColor = base; context.shadowBlur = size * 0.3; context.fill();
       context.shadowBlur = 0; context.strokeStyle = "rgba(255,255,255,.3)"; context.lineWidth = 1; context.stroke();
     }
-    context.restore();
+    return sprite;
+  }
+
+  private createLayer(width: number, height: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
+    const layer = document.createElement("canvas");
+    layer.width = width; layer.height = height;
+    const context = layer.getContext("2d");
+    if (!context) throw new Error("Canvas indisponível");
+    return [layer, context];
+  }
+
+  private renderBackground() {
+    const { width, height } = this.canvas;
+    const [layer, context] = this.createLayer(width, height);
+    const gradient = context.createLinearGradient(0, 0, 0, height);
+    gradient.addColorStop(0, "#0a1029"); gradient.addColorStop(1, "#050713");
+    context.fillStyle = gradient; context.fillRect(0, 0, width, height);
+    context.strokeStyle = "rgba(120,145,235,.085)"; context.lineWidth = 1;
+    for (let x = 0; x <= COLS; x++) { context.beginPath(); context.moveTo(x * BLOCK + 0.5, 0); context.lineTo(x * BLOCK + 0.5, height); context.stroke(); }
+    for (let y = 0; y <= ROWS; y++) { context.beginPath(); context.moveTo(0, y * BLOCK + 0.5); context.lineTo(width, y * BLOCK + 0.5); context.stroke(); }
+    return layer;
   }
 
   private shade(hex: string, amount: number) {
@@ -272,17 +309,12 @@ class TetrisEngine {
   }
 
   private draw() {
-    const gradient = this.context.createLinearGradient(0, 0, 0, this.canvas.height);
-    gradient.addColorStop(0, "#0a1029"); gradient.addColorStop(1, "#050713");
-    this.context.fillStyle = gradient; this.context.fillRect(0, 0, this.canvas.width, this.canvas.height);
-    this.context.strokeStyle = "rgba(120,145,235,.085)"; this.context.lineWidth = 1;
-    for (let x = 0; x <= COLS; x++) { this.context.beginPath(); this.context.moveTo(x * BLOCK + 0.5, 0); this.context.lineTo(x * BLOCK + 0.5, this.canvas.height); this.context.stroke(); }
-    for (let y = 0; y <= ROWS; y++) { this.context.beginPath(); this.context.moveTo(0, y * BLOCK + 0.5); this.context.lineTo(this.canvas.width, y * BLOCK + 0.5); this.context.stroke(); }
+    this.context.drawImage(this.background, 0, 0);
     this.board.forEach((row, y) => row.forEach((type, x) => { if (type) this.drawBlock(this.context, x, y, type); }));
     if (this.piece && !this.gameOver) {
       let ghostY = this.piece.y;
       while (!this.collides(this.piece, 0, ghostY - this.piece.y + 1)) ghostY++;
-      this.piece.matrix.forEach((row, y) => row.forEach((value, x) => { if (value && ghostY + y >= 0) this.drawBlock(this.context, this.piece.x + x, ghostY + y, this.piece.type, BLOCK, 0.28, true); }));
+      this.piece.matrix.forEach((row, y) => row.forEach((value, x) => { if (value && ghostY + y >= 0) this.drawBlock(this.context, this.piece.x + x, ghostY + y, this.piece.type, BLOCK, true); }));
       this.piece.matrix.forEach((row, y) => row.forEach((value, x) => { if (value && this.piece.y + y >= 0) this.drawBlock(this.context, this.piece.x + x, this.piece.y + y, this.piece.type); }));
     }
     this.flashes.forEach((flash) => { this.context.save(); this.context.globalAlpha = flash.life; this.context.fillStyle = "#fff"; this.context.shadowColor = "#20dff5"; this.context.shadowBlur = 22; this.context.fillRect(0, flash.y * BLOCK, this.canvas.width, BLOCK); this.context.restore(); });
@@ -359,12 +391,12 @@ export function TetrisGame() {
   };
   const stopRepeating = () => { if (repeatRef.current) window.clearInterval(repeatRef.current); repeatRef.current = null; };
 
-  const onCanvasPointerDown = (event: React.PointerEvent<HTMLCanvasElement>) => {
+  const onCanvasPointerDown = (event: PointerEvent<HTMLCanvasElement>) => {
     if (event.pointerType === "mouse" || !engineRef.current?.canPlay()) return;
     event.preventDefault(); void gameAudio.resumeFromGesture(); event.currentTarget.setPointerCapture(event.pointerId);
     gestureRef.current = { id: event.pointerId, x: event.clientX, y: event.clientY, lastX: event.clientX, lastY: event.clientY, start: performance.now(), moved: false };
   };
-  const onCanvasPointerMove = (event: React.PointerEvent<HTMLCanvasElement>) => {
+  const onCanvasPointerMove = (event: PointerEvent<HTMLCanvasElement>) => {
     const gesture = gestureRef.current;
     if (!gesture || gesture.id !== event.pointerId || !engineRef.current?.canPlay()) return;
     event.preventDefault();
@@ -373,7 +405,7 @@ export function TetrisGame() {
       const direction = Math.sign(dx); trigger(direction < 0 ? "left" : "right"); gesture.lastX += direction * 18; gesture.moved = true;
     } else if (dy > 20 && Math.abs(dy) > Math.abs(dx)) { trigger("down"); gesture.lastY += 20; gesture.moved = true; }
   };
-  const onCanvasPointerUp = (event: React.PointerEvent<HTMLCanvasElement>) => {
+  const onCanvasPointerUp = (event: PointerEvent<HTMLCanvasElement>) => {
     const gesture = gestureRef.current;
     if (!gesture || gesture.id !== event.pointerId) return;
     const dx = event.clientX - gesture.x, dy = event.clientY - gesture.y, elapsed = performance.now() - gesture.start;
@@ -392,8 +424,8 @@ export function TetrisGame() {
         <div className="brand" aria-label="Tetris"><span className="brand-mark" aria-hidden="true"><i /><i /><i /><i /></span><strong>TETRIS</strong></div>
         <div className="best-score"><span>RECORDE</span><strong>{pad(stats.best, 6)}</strong></div>
         <div className="top-actions">
-          <Button variant="outline" size="icon" className="icon-button" onClick={() => engineRef.current?.pause()} aria-label={overlay?.kind === "paused" ? "Continuar jogo" : "Pausar jogo"}>{overlay?.kind === "paused" ? <Play /> : <Pause />}</Button>
-          <Button variant="outline" size="icon" className={`icon-button ${soundOn ? "sound-active" : ""}`} onPointerDown={() => { if (!soundOn) void gameAudio.unlock(); }} onClick={toggleSound} aria-label={soundOn ? "Desligar som" : "Ligar som"}>{soundOn ? <Volume2 /> : <VolumeX />}</Button>
+          <button type="button" className="icon-button" onClick={() => engineRef.current?.pause()} aria-label={overlay?.kind === "paused" ? "Continuar jogo" : "Pausar jogo"}>{overlay?.kind === "paused" ? <Play /> : <Pause />}</button>
+          <button type="button" className={`icon-button ${soundOn ? "sound-active" : ""}`} onPointerDown={() => { if (!soundOn) void gameAudio.unlock(); }} onClick={toggleSound} aria-label={soundOn ? "Desligar som" : "Ligar som"}>{soundOn ? <Volume2 /> : <VolumeX />}</button>
         </div>
       </header>
 
@@ -420,8 +452,8 @@ export function TetrisGame() {
               <p className="overlay-kicker">{overlay.kind === "gameover" ? `PONTOS ${pad(overlay.score ?? 0, 6)}` : overlay.kind === "paused" ? "INTERVALO" : "ARCADE"}</p>
               <h1>{overlayTitle}</h1><p className="overlay-copy">{overlayCopy}</p>
               <div className={`audio-status ${audioStatus}`}><span aria-hidden="true" />{audioLabel}</div>
-              <Button className="play-button" onPointerDown={() => { void gameAudio.unlock(); }} onClick={beginOrResume}><span>{overlay.kind === "paused" ? "CONTINUAR" : overlay.kind === "gameover" ? "JOGAR DE NOVO" : "JOGAR COM SOM"}</span><Play /></Button>
-              {(audioStatus === "error" || audioStatus === "locked") && <Button variant="ghost" className="test-sound" onPointerDown={() => { void gameAudio.unlock(); }} onClick={testSound}><Volume2 /> Testar som</Button>}
+              <button type="button" className="play-button" onPointerDown={() => { void gameAudio.unlock(); }} onClick={beginOrResume}><span>{overlay.kind === "paused" ? "CONTINUAR" : overlay.kind === "gameover" ? "JOGAR DE NOVO" : "JOGAR COM SOM"}</span><Play /></button>
+              {(audioStatus === "error" || audioStatus === "locked") && <button type="button" className="test-sound" onPointerDown={() => { void gameAudio.unlock(); }} onClick={testSound}><Volume2 /> Testar som</button>}
             </div>}
           </div>
         </section>
@@ -429,13 +461,13 @@ export function TetrisGame() {
         <aside className="side-panel next-panel" aria-label="Próxima peça">
           <p className="panel-kicker">PRÓXIMA</p><canvas ref={nextCanvasRef} width={150} height={150} aria-label="Próxima peça" />
           <div className={`sound-card ${audioStatus}`}><Volume2 /><div><span>ÁUDIO</span><strong>{audioLabel}</strong></div></div>
-          <Button variant="outline" className="sound-test-button" onPointerDown={() => { void gameAudio.unlock(); }} onClick={testSound}><Zap /> Testar áudio</Button>
+          <button type="button" className="sound-test-button" onPointerDown={() => { void gameAudio.unlock(); }} onClick={testSound}><Zap /> Testar áudio</button>
         </aside>
       </section>
 
       <nav className="mobile-controls" aria-label="Controles do jogo">
         {([["left", ArrowLeft, "Mover para a esquerda"], ["rotate", RotateCw, "Girar peça"], ["down", ChevronDown, "Descer peça"], ["drop", ArrowDown, "Derrubar peça"], ["right", ArrowRight, "Mover para a direita"]] as const).map(([action, Icon, label]) => (
-          <Button key={action} variant="outline" className={action === "drop" ? "control-button drop-button" : "control-button"} onPointerDown={(event) => { event.preventDefault(); startRepeating(action); }} onPointerUp={stopRepeating} onPointerCancel={stopRepeating} onPointerLeave={stopRepeating} aria-label={label}><Icon /></Button>
+          <button type="button" key={action} className={action === "drop" ? "control-button drop-button" : "control-button"} onPointerDown={(event) => { event.preventDefault(); startRepeating(action); }} onPointerUp={stopRepeating} onPointerCancel={stopRepeating} onPointerLeave={stopRepeating} aria-label={label}><Icon /></button>
         ))}
       </nav>
     </main>
